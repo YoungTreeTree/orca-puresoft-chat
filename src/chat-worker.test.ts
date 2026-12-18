@@ -11,6 +11,7 @@ const tokens = { access_token: credentials.accessToken, refresh_token: credentia
 const me = { id: 'self', username: 'alice', display_name: 'Alice', key_hint: 'private' }
 const conversation = { id: 'c', title: 'Group', type: 'group', members: [], last_message: null, last_seq: 0, last_read_seq: 0, unread_count: 0 }
 const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(imageDownloadChunk)])
+const clip = Buffer.concat([Buffer.from('1a45dfa3', 'hex'), Buffer.alloc(600 * 1024, 9)])
 const incoming = [{ id: 'request', status: 'pending' }, { id: 'old', status: 'accepted' }]
 
 async function setup(saved = '', revoked = false, fail = false, options: {
@@ -107,6 +108,8 @@ async function setup(saved = '', revoked = false, fail = false, options: {
           media_id: 'p', upload_url: 'https://storage.googleapis.com/put', upload_headers: { authorization: 'bad' },
         })
         if (path.endsWith('/complete')) return Response.json({ media: { id: 'p' } })
+        if (path === '/media/clip/url') return Response.json({ url: 'https://storage.googleapis.com/clip' })
+        if (path === 'https://storage.googleapis.com/clip') return new Response(clip)
         if (path.endsWith('/url')) return Response.json({ url: 'https://storage.googleapis.com/get' })
         if (path.endsWith('/get')) return new Response(png)
         if (path.endsWith('/put')) return new Response(null)
@@ -241,6 +244,27 @@ test('chunked image uploads, bounded data URLs and session cache never pass GCS 
     }
     await assert.rejects(worker.request('chat.uploadImage', { ...part, data, offset, final: true }))
     assert.equal(calls.filter(c => c.method === 'PUT').length, 1)
+  } finally { await worker.deactivate() }
+})
+
+test('video preview chunks fit the RPC budget, renew signed URLs and are discarded after playback', async () => {
+  const { worker, calls } = await setup(saved)
+  try {
+    await worker.request('chat.getBootstrap')
+    const get = (offset: number) => worker.request('chat.getVideoData', { mediaId: 'clip', offset })
+    await assert.rejects(get(-1))
+    await assert.rejects(get(5))
+    for (let i = 0; i < 2; i++) {
+      const first = await get(0)
+      const part = Buffer.from(first.data, 'base64')
+      assert.equal(first.total, clip.length)
+      assert.ok(part.length < clip.length && Buffer.byteLength(JSON.stringify(first)) < 1024 * 1024)
+      const last = await get(part.length)
+      assert.deepEqual(Buffer.concat([part, Buffer.from(last.data, 'base64')]), clip)
+      await assert.rejects(get(part.length))
+    }
+    assert.equal(calls.filter(c => c.path === '/media/clip/url').length, 2)
+    assert.deepEqual(calls.filter(c => c.path.endsWith('/clip')).map(c => c.bearer), [null, null])
   } finally { await worker.deactivate() }
 })
 

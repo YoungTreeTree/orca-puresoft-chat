@@ -59,15 +59,16 @@
     </section>
     <section id="room" hidden>
       <header class="roomHead">
-        <button data-icon="back" id="back" title="返回列表"></button>
+        <button data-icon="sidebar" id="back" title="返回列表"></button>
         <button data-icon="expand" class="expandList" title="展开会话列表" aria-controls="sidebar" aria-expanded="false"></button>
         <div class="grow"><strong id="roomTitle"></strong><small id="roomInfo"></small></div>
-        <button data-icon="group" id="add" title="邀请成员"></button>
+        <button data-icon="members" id="add" title="邀请成员"></button>
       </header>
       <div class="scroll" id="history" tabindex="0" aria-label="聊天记录">
         <button id="older" hidden>查看更早消息</button>
         <div id="flow"></div>
       </div>
+      <div id="typing" role="status"></div>
       <footer>
         <div id="mentions" role="listbox" hidden></div>
         <section id="expressions" role="dialog" aria-label="表情与表情包" hidden>
@@ -98,6 +99,7 @@
           <button data-icon="branch" id="workspace" title="插入当前工作区和分支"></button>
           <button data-icon="at" id="mention" title="提及成员"></button>
           <span class="grow" id="uploadStatus" role="status"></span>
+          <button id="mediaMode" aria-label="显示原图" aria-pressed="false" aria-controls="flow">附件缩略</button>
           <button data-icon="send" id="send" class="primary" title="发送（Enter），Shift + Enter 换行"></button>
         </div>
       </footer>
@@ -107,6 +109,15 @@
   <dialog id="sheet" aria-labelledby="sheetTitle">
     <header><strong id="sheetTitle" class="grow"></strong><button data-icon="close" title="关闭"></button></header>
     <div id="sheetContent"></div>
+  </dialog>
+  <dialog id="videoPreview" aria-label="视频预览">
+    <header>
+      <strong class="grow"></strong>
+      <button class="external">外部打开 ↗</button>
+      <button data-icon="close" title="关闭预览"></button>
+    </header>
+    <div role="status"></div>
+    <video controls playsinline autoplay hidden></video>
   </dialog>
   <dialog id="preview" aria-label="图片预览">
     <div class="lightbox-frame"><img alt="图片预览" draggable="false"></div>

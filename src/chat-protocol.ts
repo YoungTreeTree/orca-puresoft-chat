@@ -28,6 +28,7 @@ export type ImagePart = {
 // These are base64 character counts. Leave room for names and the RPC envelope.
 export const imageChunk = 60 * 1024
 export const imageDownloadChunk = 192 * 1024
+export const videoLimit = 200 * 1024 * 1024
 export const uploadLimit = 15 * 1024 * 1024
 export const stickerLimit = 5 * 1024 * 1024
 export const attachmentLimit = 9
@@ -89,6 +90,7 @@ declare module 'orca' {
     'chat.deleteSticker': { input: { stickerId: string }; output: null }
     'chat.uploadSticker': { input: ImageUpload; output: Sticker | null }
     'chat.getImageData': { input: { mediaId: string; offset?: number }; output: { data: string; total: number } }
+    'chat.getVideoData': { input: { mediaId: string; offset: number }; output: { data: string; total: number } }
     'chat.getVideoUrl': { input: { mediaId: string }; output: string }
     'chat.getWorkspaceContext': { output: string }
   }

@@ -20,3 +20,12 @@ test('lightbox tracks the moving pinch center and bounds each axis independently
   const wide = { width: 420, height: 640 }
   assert.deepEqual(transform(edge, 2, image, wide), { x: -110, y: 0, scale: 2 })
 })
+
+test('a double-click zoom on a 360px sidebar preview permits a pan and restores the full image', () => {
+  const photo = { width: 360, height: 230 }
+  const sidebar = { width: 360, height: 746 }
+  const zoom = transform(initial, 2.2, photo, sidebar)
+  const pan = transform(zoom, 2.2, photo, sidebar, { x: -30, y: 0 }, { x: 30, y: 22 })
+  assert.deepEqual(pan, { x: 60, y: 0, scale: 2.2 })
+  assert.deepEqual(transform(pan, 1, photo, sidebar), initial)
+})

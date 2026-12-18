@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   attachmentLimit, checkSticker, imageChunk, imageDownloadChunk, imageFilename, imageMime, imageTypes,
-  stickerLimit, stickerTypes, uploadLimit,
+  stickerLimit, stickerTypes, uploadLimit, videoLimit,
   type ClipboardImage, type ImagePart, type ImageUpload,
 } from './chat-protocol.ts'
 import { readClipboardImages, type ClipboardSource } from './chat-clipboard.ts'
@@ -26,12 +26,15 @@ export class ChatImages {
   private readonly cache = new Map<string, string>()
   private readonly pending = new Map<string, Promise<string>>()
   private size = 0
+  private video?: { id: string; bytes: Promise<Uint8Array>; expiry?: NodeJS.Timeout }
 
   constructor(
     private readonly client: PuresoftUserClient,
     private readonly signal: AbortSignal,
     private readonly readImages = readClipboardImages,
-  ) {}
+  ) {
+    signal.addEventListener('abort', () => this.releaseVideo(), { once: true })
+  }
 
   async readClipboard(limit: number) {
     const images = await this.readImages(limit, this.signal)
@@ -127,6 +130,39 @@ export class ChatImages {
     this.cache.set(id, url)
     this.size += url.length
     return url
+  }
+
+  private releaseVideo() {
+    clearTimeout(this.video?.expiry)
+    this.video = undefined
+  }
+
+  // The desktop frame can play blobs, but cannot load a remote video URL. Keep at
+  // most one transfer per login and release abandoned previews after a short idle.
+  async videoPart(id: string, offset: number) {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('无效视频偏移量')
+    this.signal.throwIfAborted()
+    if (!offset && this.video?.id !== id) {
+      if (this.video && !this.video.expiry) throw new Error('正在下载另一个视频')
+      this.releaseVideo()
+      this.video = { id, bytes: this.client.downloadMedia(id, videoLimit) }
+    }
+    const current = this.video
+    if (!current || current.id !== id) throw new Error('请重新打开视频')
+    try {
+      const bytes = await current.bytes
+      this.signal.throwIfAborted()
+      if (current !== this.video || offset >= bytes.length) throw new Error('视频读取失败')
+      const end = Math.min(offset + 512 * 1024, bytes.length)
+      const data = Buffer.from(bytes.buffer, bytes.byteOffset + offset, end - offset).toString('base64')
+      clearTimeout(current.expiry)
+      if (end === bytes.length) this.video = undefined
+      else current.expiry = setTimeout(() => this.releaseVideo(), 30_000).unref()
+      return { data, total: bytes.length }
+    } catch (error) {
+      if (current === this.video) this.releaseVideo()
+      throw error
+    }
   }
 
   async get(id: string, offset = 0) {

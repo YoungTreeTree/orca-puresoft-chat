@@ -355,6 +355,7 @@ export function startChatWorker(orca: OrcaWorkerApi, create: UserFactory = optio
     })) : null
   })
   handle('chat.getImageData', (_, { mediaId, offset }, images) => images.get(mediaId, offset))
+  handle('chat.getVideoData', (_, { mediaId, offset }, images) => images.videoPart(mediaId, offset))
   handle('chat.getVideoUrl', async (c, { mediaId }) => {
     const { url } = await c.getMediaUrl(mediaId)
     const link = new URL(url)

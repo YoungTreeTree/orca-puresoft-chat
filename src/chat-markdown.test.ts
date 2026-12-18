@@ -365,3 +365,13 @@ test('renders a complete notice with heading, table and blockquote accurately', 
   assert.deepEqual(quoteChildren.map(e => e.tag), ['p', 'ul'])
   assert.equal(elements(quoteChildren[1]).length, 2)
 })
+
+test('adjacent messages in a turn keep their own tables and code fences', () => {
+  const first = render('| 状态 | 数量 |\n| --- | ---: |\n| **已读** | 4 |\n\n```ts\nconst count = 4')
+  const second = render('| 预览 | 宽度 |\n| --- | --- |\n| `image.png` | 68 |')
+  assert.deepEqual(elements(first).map(el => el.tag), ['div', 'pre'])
+  assert.equal(first.queryAll(el => el.tag === 'strong')[0].textContent, '已读')
+  assert.equal(first.queryAll(el => el.tag === 'pre')[0].textContent.trim(), 'const count = 4')
+  assert.equal(elements(second)[0].className, 'md-table-wrap')
+  assert.equal(second.queryAll(el => el.tag === 'code')[0].textContent, 'image.png')
+})
