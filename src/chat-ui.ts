@@ -59,7 +59,7 @@ function show(data: Bootstrap) {
   renderList()
 }
 
-async function sync() {
+async function sync(quiet = false) {
   const id = ++syncId
   const current = epoch
   const active = room.active?.id
@@ -71,13 +71,14 @@ async function sync() {
     const selected = room.active?.id
     if (data.status === 'signedIn' && selected) {
       room.refresh(data.conversations.find(c => c.id === selected))
-      // Include the tail message, which might have finished streaming while offline.
-      if (active === selected) await room.catchUp(Math.max(0, cursor - 1))
+      if (active === selected && room.active) await room.catchUp(cursor)
     }
     disconnectedAt = undefined
   } catch {
     if (current !== epoch || id !== syncId) return
-    if (session) toast('会话同步失败，请重试')
+    if (session) {
+      if (!quiet) toast('会话同步失败，请重试')
+    }
     else {
       get('#loadText').textContent = '读取会话失败'
       get('#welcome').hidden = true
@@ -86,7 +87,7 @@ async function sync() {
     }
   }
 }
-get('#retry').onclick = sync
+get('#retry').onclick = () => sync()
 get('#login').onsubmit = async event => {
   event.preventDefault()
   if (loginButton.disabled) return
@@ -369,7 +370,7 @@ function pushed(frame: ChatEvent) {
       showStatus()
       return
     case 'connected':
-      void sync()
+      void sync(true)
       return
     case 'message.new':
     case 'message.update':
@@ -412,6 +413,19 @@ function pushed(frame: ChatEvent) {
   }
 }
 
+async function start() {
+  const current = epoch
+  const cached = await plugin.request('chat.getCachedBootstrap').catch(() => null)
+  if (current !== epoch) return
+  if (cached) {
+    const { page, selected, ...data } = cached
+    show(data)
+    const conversation = data.conversations.find(c => c.id === selected)
+    if (conversation) await room.open(conversation, data.me.id, false, page)
+  }
+  if (current === epoch) await sync(!!cached)
+}
+
 plugin.on('chat', pushed)
 void sidebar.restore()
-void sync()
+void start()

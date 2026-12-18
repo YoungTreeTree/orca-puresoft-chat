@@ -4,18 +4,26 @@ import { startChatWorker } from './chat-worker.ts'
 import { PuresoftUserClient, type UserClientOptions } from './sdk/user.ts'
 import { DEFAULT_SERVER } from './sdk/http.ts'
 import { imageChunk, imageDownloadChunk, uploadLimit, type ImagePart } from './chat-protocol.ts'
-import type { Sticker } from './sdk/types.ts'
+import type { Message, Sticker } from './sdk/types.ts'
 
 const credentials = { accessToken: 'jwt-test', refreshToken: 'psr_test', serverUrl: DEFAULT_SERVER }
 const tokens = { access_token: credentials.accessToken, refresh_token: credentials.refreshToken, expires_in: 3600 }
 const me = { id: 'self', username: 'alice', display_name: 'Alice', key_hint: 'private' }
-const conversation = { id: 'c', type: 'group', members: [], last_message: null }
+const conversation = { id: 'c', title: 'Group', type: 'group', members: [], last_message: null, last_seq: 0, last_read_seq: 0, unread_count: 0 }
 const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(imageDownloadChunk)])
 const incoming = [{ id: 'request', status: 'pending' }, { id: 'old', status: 'accepted' }]
 
-async function setup(saved = '', revoked = false, fail = false) {
+async function setup(saved = '', revoked = false, fail = false, options: {
+  storage?: Record<string, unknown>; history?: Message[]; serverUrl?: string; broken?: boolean
+} = {}) {
   const host = mockHost({
+    storage: JSON.parse(JSON.stringify(options.storage ?? {})),
+    settings: { serverUrl: options.serverUrl ?? DEFAULT_SERVER },
     secrets: saved ? { userSession: saved } : {}, results: {
+      ...(options.broken && {
+        'storage.set'() { throw Error('quota') }, 'storage.get'() { throw Error('disabled') },
+        'storage.delete'() { throw Error('disabled') },
+      }),
       'workspace.readContext': { displayName: 'Repo', branch: 'feature', terminals: [{ id: 'hidden' }] },
     },
   })
@@ -26,9 +34,9 @@ async function setup(saved = '', revoked = false, fail = false) {
   const sent: unknown[] = []
   const collections = new Map<string, Sticker[]>()
   const calls: Array<{ path: string; method?: string; body: unknown; bearer: string | null }> = []
-  function createClient(options: UserClientOptions) {
+  function createClient(config: UserClientOptions) {
     return new PuresoftUserClient({
-      ...options,
+      ...config,
       socketFactory(url) {
         const socket = {
           url, readyState: 1, closed: false, send(value: string) { sent.push(JSON.parse(value)) },
@@ -38,7 +46,7 @@ async function setup(saved = '', revoked = false, fail = false) {
         return socket as unknown as WebSocket
       },
       async fetch(url, init = {}) {
-        const path = String(url).replace(DEFAULT_SERVER + '/api/v1', '')
+        const path = String(url).replace((options.serverUrl ?? DEFAULT_SERVER) + '/api/v1', '')
         const bearer = new Headers(init.headers).get('authorization')
         const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body
         calls.push({ path, method: init.method, body, bearer })
@@ -81,10 +89,18 @@ async function setup(saved = '', revoked = false, fail = false) {
         if (path === '/bots') return Response.json({ bots: [
           { user_id: 'bot', enabled: true, webhook_url: 'private' }, { user_id: 'off', enabled: false },
         ] })
-        if (path === '/conversations') return Response.json({ conversations: [conversation] })
+        if (path === '/conversations') return Response.json({ conversations: [{
+          ...conversation, last_seq: options.history?.at(-1)?.seq ?? 0, last_message: options.history?.at(-1) ?? null,
+        }] })
         if (path === '/conversations/group' || path === '/conversations/dm') return Response.json({ conversation })
         if (path.endsWith('/members')) return Response.json({ members: [] })
-        if (path.includes('/messages?')) return Response.json({ messages: [], has_more: false })
+        if (path.includes('/messages?')) {
+          const q = new URL(String(url)).searchParams
+          const count = Number(q.get('limit') ?? 50)
+          const rows = (options.history ?? []).filter(m => m.seq > Number(q.get('after_seq')) &&
+            (!q.has('before_seq') || m.seq < Number(q.get('before_seq'))))
+          return Response.json({ messages: q.has('after_seq') ? rows.slice(0, count) : rows.slice(-count), has_more: rows.length > count })
+        }
         if (path.endsWith('/messages') || path.endsWith('/recall')) return Response.json({ message: { id: 'msg', ...body } })
         if (path.endsWith('/read')) return Response.json({ ...body, conversation_id: 'c', unread_count: 0 })
         if (path === '/media/presign') return Response.json({
@@ -98,10 +114,10 @@ async function setup(saved = '', revoked = false, fail = false) {
       },
     })
   }
-  let stop: () => void
+  let stop: ReturnType<typeof startChatWorker>
   const worker = await mountWorker({
     default(orca) { stop = startChatWorker(orca, createClient) },
-    deactivate() { stop() },
+    deactivate() { return stop() },
   }, { host })
   function emit(event: string, data: unknown) {
     sockets.at(-1)!.onmessage({ data: JSON.stringify({ event, data }) })
@@ -127,7 +143,7 @@ test('chat starts signed out, keeps key and tokens out of posts, logs and storag
     assert.equal(result.bots.length, 1)
     assert.equal(result.friends[0].user_id, 'human')
     assert.equal(result.me.id, 'self')
-    assert.deepEqual(JSON.parse(String(host.data().secrets.userSession)), credentials)
+    assert.deepEqual(JSON.parse(String(host.data().secrets.userSession)), { ...credentials, userId: me.id })
     assert.match(sockets[0].url, /\/chat\/v1\/ws\?token=jwt-test$/)
     assert.doesNotMatch(JSON.stringify([result, worker.posts, worker.logs, host.data().storage]),
       /private|jwt-test|psr_test|psc_fake/)
@@ -151,7 +167,7 @@ test('restores the bound server only, single-flight rotation persists, revoked r
       const data = await worker.request('chat.getBootstrap')
       assert.equal(data.status, status === 'signedIn' ? 'signedIn' : 'signedOut')
       assert.equal(calls.filter(c => c.path === '/auth/refresh').length, status === 'mismatch' ? 0 : 1)
-      if (status === 'signedIn') assert.deepEqual(JSON.parse(String(host.data().secrets.userSession)), credentials)
+      if (status === 'signedIn') assert.deepEqual(JSON.parse(String(host.data().secrets.userSession)), { ...credentials, userId: me.id })
       if (status === 'revoked') assert.deepEqual(host.data().secrets, {})
       if (status === 'mismatch') { assert.equal(calls.length, 0); assert.equal(sockets.length, 0) }
     } finally { await worker.deactivate() }
@@ -364,4 +380,120 @@ test('image RPC failures log the step and safe reason without secrets, URLs, upl
     assert.match(logs, /chat.sendMessage · HTTP 403/)
     assert.doesNotMatch(logs, /private|psc_|tok_|psr_|jwt-|http[s]?:|Signature|secret|机密配文|iVBOR/)
   } finally { await worker.deactivate() }
+})
+
+const stamp = '2026-12-15T00:00:00Z'
+const historyRow = (seq: number, values: Partial<Message> = {}): Message => ({
+  id: 'm' + seq, conversation_id: 'c', seq, type: 'text', content: '消息' + seq,
+  sender_id: 'other', sender: { ...me, id: 'other', type: 'human', avatar_url: 'private' },
+  media: [], client_msg_id: '', reply_to: null, reply_to_id: null,
+  status: 'normal', created_at: stamp, updated_at: stamp, ...values,
+})
+
+async function primeCache() {
+  const first = await setup(saved)
+  try {
+    await first.worker.request('chat.getBootstrap')
+    await first.worker.request('chat.cachedMessages', { convId: 'c' })
+    for (let seq = 1; seq <= 70; seq++) {
+      const message = {
+        ...historyRow(seq), accessToken: 'jwt-test', refresh_token: 'psr_test', password: 'private', personalKey: 'psc_fake',
+        media: [{ id: 'p', kind: 'image', url: 'https://private', thumbnail_url: 'private' }],
+      }
+      first.emit('message.new', { conversation_id: 'c', message })
+    }
+    first.emit('message.recall', { conversation_id: 'c', message_id: 'm59', seq: 59 })
+    assert.equal(first.host.callsOf('storage.set').length, 0)
+  } finally { await first.worker.deactivate() }
+  assert.deepEqual(first.worker.refusals, [])
+  assert.equal(first.host.callsOf('storage.set').length, 1)
+  const { storage, secrets } = first.host.data()
+  assert.doesNotMatch(JSON.stringify(storage), /jwt-test|psr_test|private|psc_fake|accessToken|personalKey|消息59/)
+  return { storage, session: String(secrets.userSession) }
+}
+
+test('worker reload serves 50 ordered messages without HTTP, then reconciles deltas, edits and offline recalls', async () => {
+  const { storage, session } = await primeCache()
+  const history = Array.from({ length: 72 }, (_, i) => historyRow(i + 1))
+  history[29] = historyRow(30, { status: 'recalled', content: '' })
+  history[30] = historyRow(31, { content: 'edited' })
+  const { worker, calls, host, emit } = await setup(session, false, false, { storage, history })
+  try {
+    const cached = await worker.request('chat.getCachedBootstrap')
+    assert.equal(cached?.selected, 'c')
+    assert.equal(cached?.page?.messages.length, 50)
+    assert.equal(cached?.conversations[0].last_seq, 70)
+    const page = await worker.request('chat.cachedMessages', { convId: 'c' })
+    assert.equal(page.has_more, true)
+    assert.deepEqual(page.messages.map(m => m.seq), Array.from({ length: 50 }, (_, i) => i + 21))
+    assert.equal(page.messages.find(m => m.seq === 59)?.status, 'recalled')
+    assert.equal(calls.length, 0)
+    await worker.request('chat.getBootstrap')
+    const next = await worker.request('chat.syncRoom', { convId: 'c', cursor: 70 })
+    assert.equal(next.messages.at(-1)?.seq, 72)
+    assert.equal(next.messages.find(m => m.seq === 30)?.status, 'recalled')
+    assert.equal(next.messages.find(m => m.seq === 31)?.content, 'edited')
+    assert.equal(next.messages.find(m => m.seq === 59)?.status, 'recalled')
+    assert.deepEqual(calls.slice(-2).map(c => c.path), [
+      '/conversations/c/messages?after_seq=70&limit=100', '/conversations/c/messages?before_seq=71&limit=50',
+    ])
+    const older = await worker.request('chat.listMessages', { convId: 'c', beforeSeq: 21, limit: 50 })
+    assert.equal(older.messages.length, 20)
+    assert.equal((await worker.request('chat.cachedMessages', { convId: 'c' })).messages[0].seq, 23)
+    await worker.request('chat.getImageData', { mediaId: 'p' })
+    assert.equal(calls.at(-2)?.path, '/media/p/url')
+    emit('message.new', { message: historyRow(73) })
+    await worker.request('chat.logout')
+    assert.deepEqual(host.data().storage, {})
+    assert.equal(await worker.request('chat.getCachedBootstrap'), null)
+  } finally { await worker.deactivate() }
+  assert.deepEqual(host.data().storage, {})
+})
+
+test('worker uses a fresh latest window after a long absence and drops departed rooms', async () => {
+  const { storage, session } = await primeCache()
+  const history = Array.from({ length: 180 }, (_, i) => historyRow(i + 1))
+  const { worker, calls, emit } = await setup(session, false, false, { storage, history })
+  try {
+    await worker.request('chat.getBootstrap')
+    const page = await worker.request('chat.syncRoom', { convId: 'c', cursor: 70 })
+    assert.equal(page.messages[0].seq, 131)
+    assert.equal(page.has_more, true)
+    assert.equal(calls.at(-1)?.path, '/conversations/c/messages?limit=50')
+    const next = await worker.request('chat.cachedMessages', { convId: 'c' })
+    assert.equal(next.messages.at(-1)?.seq, 180)
+    assert.equal(next.messages.length, 50)
+    emit('conversation.updated', { conversation: { ...conversation, id: 'left' } })
+    emit('message.new', { message: historyRow(1, { conversation_id: 'left' }) })
+    assert.equal((await worker.request('chat.cachedMessages', { convId: 'left' })).messages.length, 1)
+    await worker.request('chat.getBootstrap')
+    assert.equal((await worker.request('chat.cachedMessages', { convId: 'left' })).messages.length, 0)
+  } finally { await worker.deactivate() }
+})
+
+test('worker requires the same keychain account and server, clears on revocation and tolerates storage errors', async () => {
+  const { storage, session } = await primeCache()
+  const bound = JSON.parse(session)
+  const serverUrl = 'https://other.invalid'
+  for (const [secret, options] of [
+    [{ ...bound, userId: 'other' }, { storage }],
+    [{ ...bound, serverUrl }, { storage, serverUrl }],
+    [bound, { storage, broken: true }],
+    [bound, { storage: { [Object.keys(storage)[0]]: { version: 1, me, rooms: [null] } } }],
+  ] as const) {
+    const { worker } = await setup(JSON.stringify(secret), false, false, options)
+    try {
+      assert.equal(await worker.request('chat.getCachedBootstrap'), null)
+      assert.equal((await worker.request('chat.getBootstrap')).status, 'signedIn')
+      await worker.request('chat.logout')
+    } finally { await worker.deactivate() }
+  }
+  for (const change of [true, false]) {
+    const { worker, host } = await setup(JSON.stringify({ ...bound, accessToken: 'expired' }), true,
+      false, { storage, serverUrl: change ? serverUrl : DEFAULT_SERVER })
+    try {
+      assert.equal((await worker.request('chat.getBootstrap')).status, 'signedOut')
+      assert.deepEqual(host.data().storage, {})
+    } finally { await worker.deactivate() }
+  }
 })

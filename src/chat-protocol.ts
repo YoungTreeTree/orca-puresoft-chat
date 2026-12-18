@@ -12,6 +12,7 @@ export type SignedIn = Contacts & {
   pendingCount: number
   ws: ConnectionState
 }
+export type CachedBootstrap = SignedIn & { selected: string; page?: MessagePage }
 export type Bootstrap = { status: 'signedOut' } | SignedIn
 export type ImagePart = {
   convId: string
@@ -61,6 +62,9 @@ export type ChatEvent = { [K in keyof Events]: { event: K; data: Events[K] } }[k
 declare module 'orca' {
   interface PluginRequests {
     'chat.getBootstrap': { output: Bootstrap }
+    'chat.getCachedBootstrap': { output: CachedBootstrap | null }
+    'chat.cachedMessages': { input: { convId: string }; output: MessagePage }
+    'chat.syncRoom': { input: { convId: string; cursor: number }; output: MessagePage }
     'chat.loginKey': { input: { accessKey: string }; output: Bootstrap }
     'chat.logout': { output: null }
     'chat.listContacts': { output: Contacts }

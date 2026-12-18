@@ -446,9 +446,37 @@ dialog::backdrop { background: color-mix(in srgb, var(--shade) 38%, transparent)
 #sheetContent p { margin: 0 0 10px; overflow-wrap: anywhere }
 .choices label { display: flex; align-items: center; cursor: pointer; border-radius: var(--radius); padding-right: 8px }
 .choices .row { min-width: 0; flex: 1 }
-#preview { width: 100vw; height: 100vh; max-width: none; max-height: none; background: color-mix(in srgb, var(--canvas) 92%, transparent); border-radius: 0; border: 0; cursor: zoom-out }
-#preview img { width: 100%; height: 100%; object-fit: contain }
-#preview button { position: absolute; right: 12px; top: 12px; color: var(--on-popover); background: var(--popover) }
+#preview {
+  width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; touch-action: none; user-select: none; overflow: hidden;
+}
+#preview::backdrop { background: rgb(5 17 22 / 90%) }
+.lightbox-frame {
+  position: absolute; inset: calc(64px + env(safe-area-inset-top)) 0 env(safe-area-inset-bottom);
+  display: flex; align-items: center; justify-content: center; overflow: clip;
+}
+.lightbox-frame img { flex: none; max-width: 100%; max-height: 100%; cursor: zoom-in; -webkit-user-drag: none }
+.lightbox-frame img.zoomed { cursor: grab }
+.lightbox-frame img.zoomed:active { cursor: grabbing }
+@media (prefers-reduced-motion: no-preference) {
+  .lightbox-frame img.animating { transition: transform .2s ease-out }
+}
+.lightbox-tools {
+  position: absolute; left: 50%; top: calc(10px + env(safe-area-inset-top)); transform: translateX(-50%);
+  display: flex; align-items: center; padding: 3px; border-radius: 30px; background: rgb(7 15 19 / 82%);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 16%), inset 0 0 0 1px rgb(255 255 255 / 18%);
+}
+#preview .lightbox-tools button {
+  width: 40px; height: 40px; color: white; border-radius: 24px; font: 500 14px/1 system-ui;
+  font-variant-numeric: tabular-nums;
+}
+#preview .lightbox-tools [data-zoom="reset"] { width: 60px }
+.lightbox-tools [data-zoom="close"] { margin-left: 8px; position: relative }
+.lightbox-tools [data-zoom="close"]::before {
+  content: ""; position: absolute; left: -5px; height: 18px; width: 1px; background: rgb(255 255 255 / 24%);
+}
+#preview .lightbox-tools button:hover { background: rgb(255 255 255 / 14%); color: white }
+#preview .lightbox-tools [aria-disabled="true"] { opacity: .45; cursor: default; background: none }
 
 /* The saved preference applies only where both columns fit. */
 @media (width < 560px) {

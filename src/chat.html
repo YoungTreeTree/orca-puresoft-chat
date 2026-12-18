@@ -108,7 +108,15 @@
     <header><strong id="sheetTitle" class="grow"></strong><button data-icon="close" title="关闭"></button></header>
     <div id="sheetContent"></div>
   </dialog>
-  <dialog id="preview" aria-label="图片预览"><img alt="图片预览"><button data-icon="close" title="关闭预览"></button></dialog>
+  <dialog id="preview" aria-label="图片预览">
+    <div class="lightbox-frame"><img alt="图片预览" draggable="false"></div>
+    <div class="lightbox-tools" role="group" aria-label="图片控制">
+      <button data-zoom="out" data-icon="remove" title="缩小"></button>
+      <button data-zoom="reset" title="还原为 100%">100%</button>
+      <button data-zoom="in" data-icon="plus" title="放大"></button>
+      <button data-zoom="close" data-icon="close" title="关闭预览"></button>
+    </div>
+  </dialog>
   <script type="module" src="./chat-ui.ts"></script>
 </body>
 </html>

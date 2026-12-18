@@ -25,7 +25,7 @@ const paths: Record<string, string> = {
   reply: 'M9 5l-6 6 6 6M3 11h10q8 0 8 8', recall: 'M4 5v6h6M4 11a8 8 0 1 1 2 7',
   smile: 'M12 2.5a9.5 9.5 0 1 0 .01 0ZM8.5 9.5h.1M15.4 9.5h.1M8 14q4 5 8 0',
   saveSticker: 'M20.5 12v-5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v9a4 4 0 0 0 4 4h5M8.5 9h.1M14.5 9h.1M8 13q2 3 5 1M18 15v7M14.5 18.5h7',
-  remove: 'M4 12h16',
+  remove: 'M4 12h16', plus: 'M4 12h16M12 4v16',
 }
 
 export function icon(name: string) {

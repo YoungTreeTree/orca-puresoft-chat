@@ -1,4 +1,5 @@
 import type { MediaObject } from './sdk/types.ts'
+import { bindLightbox } from './chat-lightbox.ts'
 import { mediaRequest } from './chat-upload.ts'
 import { pasteImages, type AddImages, type Attachment } from './chat-attachments.ts'
 import { action, element, get, icon, openExternal, toast } from './chat-view.ts'
@@ -6,8 +7,16 @@ import { action, element, get, icon, openExternal, toast } from './chat-view.ts'
 const { plugin } = window.orca
 const preview = get<HTMLDialogElement>('#preview')
 const full = get<HTMLImageElement>('#preview img')
-preview.onclick = () => preview.close()
-preview.onclose = () => full.removeAttribute('src')
+
+function showPreview(src: string) {
+  full.src = src
+  preview.showModal()
+  const unbind = bindLightbox(preview)
+  preview.addEventListener('close', () => {
+    unbind()
+    full.removeAttribute('src')
+  }, { once: true })
+}
 
 async function loadImage(mediaId: string, button: HTMLButtonElement) {
   let uri = ''
@@ -27,7 +36,7 @@ async function loadImage(mediaId: string, button: HTMLButtonElement) {
   if (!button.isConnected) return
   button.replaceChildren(image)
   if (button.classList.contains('photo')) {
-    button.onclick = () => { full.src = image.src; preview.showModal() }
+    button.onclick = () => showPreview(image.src)
   }
 }
 

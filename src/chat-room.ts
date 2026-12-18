@@ -1,4 +1,4 @@
-import type { ConversationSummary, Message, UserEvents } from './sdk/types.ts'
+import type { ConversationSummary, Message, MessagePage, UserEvents } from './sdk/types.ts'
 import { action, avatar, confirmAction, element, get, markdown, toast } from './chat-view.ts'
 import { attachment, forgetImages } from './chat-media.ts'
 import { createComposer } from './chat-composer.ts'
@@ -22,6 +22,7 @@ export function createRoom(receive: (message: Message) => void, changed: () => v
   let room: ConversationSummary | undefined
   let me = ''
   let generation = 0
+  let windowId = 0
   let typingTimer = 0
   let typing = ''
   let loading = false
@@ -142,6 +143,10 @@ export function createRoom(receive: (message: Message) => void, changed: () => v
     const old = rows.get(message.seq)
     if (old) {
       if (old.message.status === 'recalled' || Date.parse(old.message.updated_at) > Date.parse(message.updated_at)) return
+      if (old.message.updated_at === message.updated_at && old.message.status === message.status &&
+          old.message.content === message.content && old.message.reply_to?.status === message.reply_to?.status &&
+          old.message.reply_to?.content === message.reply_to?.content &&
+          old.message.sender.display_name === message.sender.display_name) return
       if (old.message.status === 'streaming' && message.status !== 'recalled' && message.type === 'text') {
         const body = old.node.querySelector('.body')!
         body.replaceChildren(markdown(message.content))
@@ -188,13 +193,14 @@ export function createRoom(receive: (message: Message) => void, changed: () => v
   async function load() {
     if (loading || !room) return
     const current = generation
+    const revision = windowId
     loading = true
     const beforeSeq = Number((flow.firstElementChild as HTMLElement)?.dataset.seq) || undefined
     older.textContent = '加载中…'
     older.hidden = false
     try {
-      const page = await plugin.request('chat.listMessages', { convId: room.id, ...(beforeSeq && { beforeSeq }), limit: 40 })
-      if (current !== generation) return
+      const page = await plugin.request('chat.listMessages', { convId: room.id, ...(beforeSeq && { beforeSeq }), limit: 50 })
+      if (current !== generation || revision !== windowId) return
       const top = history.scrollHeight
       for (const message of page.messages) upsert(message)
       older.hidden = !page.has_more
@@ -206,33 +212,60 @@ export function createRoom(receive: (message: Message) => void, changed: () => v
         bottom()
       }
     } catch {
-      if (current === generation) older.textContent = '加载失败，点击重试'
-    } finally { if (current === generation) loading = false }
+      if (current === generation && revision === windowId) older.textContent = '加载失败，点击重试'
+    } finally { if (current === generation && revision === windowId) loading = false }
   }
   older.onclick = load
 
-  async function catchUp(afterSeq: number) {
+  async function catchUp(afterSeq = cursor) {
     const current = generation
     if (!room) return
     const previous = cursor
     const convId = room.id
-    for (;;) {
-      const page = await plugin.request('chat.listMessages', { convId, afterSeq, limit: 100 })
-      if (current !== generation) return
-      for (const message of page.messages) upsert(message)
-      const last = page.messages.at(-1)?.seq ?? 0
-      if (!page.has_more || last <= afterSeq) {
-        cursor = Math.max(cursor, last)
-        receipts()
-        if (pinned) bottom()
-        else if (last > previous) latest.hidden = false
-        return
+    const page = await plugin.request('chat.syncRoom', { convId, cursor: afterSeq })
+    if (current !== generation) return
+    const first = page.messages[0]?.seq
+    if (first && first > afterSeq + 1) {
+      // Large gap or a page trimmed to the RPC budget. Start scrollback at
+      // the new window, without leaving an invisible hole between pages.
+      windowId++
+      loading = false
+      for (const [seq, row] of rows) {
+        if (seq >= first) continue
+        forgetImages(row.node)
+        row.node.remove()
+        rows.delete(seq)
       }
-      afterSeq = last
+      older.hidden = !page.has_more
+      older.textContent = '查看更早消息'
+    }
+    for (const message of page.messages) upsert(message)
+    cursor = Math.max(cursor, page.messages.at(-1)?.seq ?? 0)
+    receipts()
+    if (pinned) bottom()
+    else if (cursor > previous) latest.hidden = false
+  }
+
+  async function hydrate(convId: string, refresh: boolean, cached?: MessagePage) {
+    const current = generation
+    const page = cached ?? await plugin.request('chat.cachedMessages', { convId }).catch(() => null)
+    if (current !== generation) return
+    if (!page?.messages.length) {
+      if (refresh) await load()
+      return
+    }
+    for (const message of page.messages) upsert(message)
+    cursor = Math.max(cursor, page.messages.at(-1)!.seq)
+    older.textContent = '查看更早消息'
+    older.hidden = false
+    receipts()
+    bottom()
+    if (refresh) {
+      try { await catchUp() } catch { /* Keep the cached window while offline. */ }
     }
   }
 
-  function open(next?: ConversationSummary, self = '') {
+  function open(next?: ConversationSummary, self = '', refresh = true, cached?: MessagePage) {
     generation++
     clearTimeout(typingTimer)
     typing = ''
@@ -249,12 +282,16 @@ export function createRoom(receive: (message: Message) => void, changed: () => v
     get('#room').hidden = !room
     get('#emptyRoom').hidden = !!room
     latest.hidden = true
+    older.hidden = true
     header()
     composer.open(room, self)
-    if (room) void load()
     changed()
+    if (room) return hydrate(room.id, refresh, cached)
   }
-  get('#back').onclick = () => open()
+  get('#back').onclick = () => {
+    open()
+    void plugin.request('chat.cachedMessages', { convId: '' }).catch(() => {})
+  }
 
   return {
     get active() { return room },
