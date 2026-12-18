@@ -126,8 +126,11 @@ export interface ConversationSummary {
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
 export interface SocketError { code: string; message: string; op?: string; client_msg_id?: string }
 
-export interface User extends SenderSummary {
+export interface UserProfileUpdate extends SenderSummary {
   bio: string
+}
+
+export interface User extends UserProfileUpdate {
   role: 'admin' | 'member'
   online: boolean
   friend_status: 'none' | 'pending_sent' | 'pending_received' | 'accepted' | 'self'
@@ -177,8 +180,10 @@ export interface UserEvents {
   typing: { conversation_id: string; user_id: string; display_name: string; is_typing: boolean }
   read_receipt: { conversation_id: string; user_id: string; last_read_seq: number }
   presence: { user_id: string; online: boolean }
+  'user.updated': { user: UserProfileUpdate }
   'friend.request': { request: FriendRequest }
   'friend.accepted': { friend: Friend }
+  'friend.updated': { friend: Friend }
   'friend.rejected': { request: FriendRequest }
   'friend.removed': { user_id: string }
   error: SocketError

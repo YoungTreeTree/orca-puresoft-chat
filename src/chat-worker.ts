@@ -136,6 +136,7 @@ export function startChatWorker(orca: OrcaWorkerApi, create: UserFactory = optio
     for (const event of [
       'state', 'connected', 'message.new', 'message.update', 'message.recall', 'typing', 'presence',
       'read_receipt', 'conversation.updated', 'friend.request', 'friend.accepted', 'friend.rejected', 'friend.removed',
+      'user.updated', 'friend.updated',
     ] as const) {
       client.on(event, data => {
         if (active?.client !== client) return
@@ -152,7 +153,11 @@ export function startChatWorker(orca: OrcaWorkerApi, create: UserFactory = optio
         if (change.event === 'read_receipt' && cache && change.data.user_id === cache.userId) {
           cache.read(change.data.conversation_id, change.data.last_read_seq)
         }
-        if (change.event === 'message.update' || change.event === 'message.new') cache?.receive(change.data.message)
+        if (change.event === 'user.updated') cache?.userUpdated(change.data.user)
+        if (change.event === 'friend.updated') cache?.friendUpdated(change.data.friend)
+        if (change.event === 'message.update' || change.event === 'message.new') {
+          cache?.receive(change.data.message, change.event === 'message.new')
+        }
         if (change.event === 'message.update') {
           const message = change.data.message
           // Coalesce bursts from a streaming bot. Always deliver the final state immediately.
@@ -211,7 +216,7 @@ export function startChatWorker(orca: OrcaWorkerApi, create: UserFactory = optio
         }
       }
       const rooms = conversations.map(summary)
-      active.cache.update(me, rooms)
+      active.cache.update(me, rooms, people.friends)
       void active.cache.warm(client)
       return {
         status: 'signedIn', me: panelData(me), conversations: panelData(rooms),
@@ -299,7 +304,11 @@ export function startChatWorker(orca: OrcaWorkerApi, create: UserFactory = optio
     })
   }
 
-  handle('chat.listContacts', contacts)
+  handle('chat.listContacts', async c => {
+    const people = await contacts(c)
+    if (active?.client === c && active.cache) active.cache.friends = people.friends
+    return people
+  })
   handle('chat.searchUsers', async (c, { q }) => panelData(await c.searchUsers(q)))
   handle('chat.sendFriendRequest', async (c, { userId, greeting }) => panelData(await c.sendFriendRequest(userId, greeting)))
   handle('chat.respondFriendRequest', async (c, { id, accept }) => panelData(await c.respondFriendRequest(id, accept)))

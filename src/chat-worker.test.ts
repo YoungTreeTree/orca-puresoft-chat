@@ -4,7 +4,7 @@ import { startChatWorker } from './chat-worker.ts'
 import { PuresoftUserClient, type UserClientOptions } from './sdk/user.ts'
 import { DEFAULT_SERVER } from './sdk/http.ts'
 import { imageChunk, imageDownloadChunk, uploadLimit, type ImagePart } from './chat-protocol.ts'
-import type { Message, Sticker } from './sdk/types.ts'
+import type { Friend, Message, Sticker } from './sdk/types.ts'
 
 const credentials = { accessToken: 'jwt-test', refreshToken: 'psr_test', serverUrl: DEFAULT_SERVER }
 const tokens = { access_token: credentials.accessToken, refresh_token: credentials.refreshToken, expires_in: 3600 }
@@ -15,7 +15,7 @@ const clip = Buffer.concat([Buffer.from('1a45dfa3', 'hex'), Buffer.alloc(600 * 1
 const incoming = [{ id: 'request', status: 'pending' }, { id: 'old', status: 'accepted' }]
 
 async function setup(saved = '', revoked = false, fail = false, options: {
-  storage?: Record<string, unknown>; history?: Message[]; serverUrl?: string; broken?: boolean
+  storage?: Record<string, unknown>; history?: Message[]; serverUrl?: string; broken?: boolean; friends?: Friend[]
 } = {}) {
   const host = mockHost({
     storage: JSON.parse(JSON.stringify(options.storage ?? {})),
@@ -63,7 +63,7 @@ async function setup(saved = '', revoked = false, fail = false, options: {
         }
         if (path === '/auth/refresh') return Response.json(tokens)
         if (path === '/me') return Response.json({ user: me })
-        if (path === '/friends') return Response.json({ friends: [{ user_id: 'human', type: 'human' }] })
+        if (path === '/friends') return Response.json({ friends: options.friends ?? [{ user_id: 'human', type: 'human' }] })
         if (path.startsWith('/users/search?')) return Response.json({ users: [me] })
         if (path === '/friends/requests' && init.method === 'GET') return Response.json({ incoming, outgoing: [] })
         if (path.startsWith('/friends/requests')) return Response.json({ request: incoming[0] })
@@ -412,6 +412,92 @@ const historyRow = (seq: number, values: Partial<Message> = {}): Message => ({
   sender_id: 'other', sender: { ...me, id: 'other', type: 'human', avatar_url: 'private' },
   media: [], client_msg_id: '', reply_to: null, reply_to_id: null,
   status: 'normal', created_at: stamp, updated_at: stamp, ...values,
+})
+
+const profile = { username: 'bob', type: 'human', display_name: 'Bob', avatar_url: 'https://private/avatar' } as const
+const friend: Friend = { ...profile, user_id: 'other', remark: '', bio: 'Hello', online: true, created_at: stamp }
+const bob = { ...profile, id: friend.user_id, bio: friend.bio }
+const dmMessage = (seq: number, display_name: string) => historyRow(seq, {
+  conversation_id: 'dm', sender: { ...bob, display_name },
+})
+
+async function profileWorker(remark = '') {
+  const mock = await setup(saved, false, false, { friends: [{ ...friend, remark }] })
+  await mock.worker.request('chat.getBootstrap')
+  const members = [{ ...me, user_id: me.id }, { ...profile, user_id: bob.id }]
+  mock.emit('conversation.updated', { conversation: { ...conversation, members } })
+  mock.emit('conversation.updated', { conversation: {
+    ...conversation, id: 'dm', type: 'dm', title: remark || bob.display_name, members,
+  } })
+  await mock.worker.request('chat.cachedMessages', { convId: 'dm' })
+  return mock
+}
+
+test('user.updated renames self, members, previews and cached senders across rooms without exposing avatars', async () => {
+  const { emit, worker, host } = await profileWorker()
+  try {
+    emit('message.new', { message: historyRow(1, { sender: bob }) })
+    emit('message.new', { message: dmMessage(1, 'Bob') })
+    emit('user.updated', { user: { ...bob, display_name: 'Robert' } })
+    assert.deepEqual(worker.posts.at(-1)?.payload, {
+      event: 'user.updated', data: { user: { ...bob, avatar_url: null, display_name: 'Robert' } },
+    })
+    emit('user.updated', { user: { ...bob, id: me.id, username: me.username, display_name: 'Alicia' } })
+    const cached = await worker.request('chat.getCachedBootstrap')
+    assert.equal(cached?.me.display_name, 'Alicia')
+    assert.deepEqual(cached?.conversations.map(r => r.title), ['Robert', 'Group'])
+    for (const room of cached!.conversations) {
+      assert.deepEqual(room.members.map(m => m.display_name), ['Alicia', 'Robert'])
+      assert.equal(room.last_message?.sender.display_name, 'Robert')
+      const page = await worker.request('chat.cachedMessages', { convId: room.id })
+      assert.equal(page.messages[0].sender.display_name, 'Robert')
+    }
+  } finally { await worker.deactivate() }
+  const { storage, secrets } = host.data()
+  assert.doesNotMatch(JSON.stringify(storage), /private|avatar_url|key_hint/)
+  const restored = await setup(String(secrets.userSession), false, false, { storage })
+  try {
+    const cached = await restored.worker.request('chat.getCachedBootstrap')
+    assert.equal(cached?.me.display_name, 'Alicia')
+    assert.equal(cached?.conversations[0].title, 'Robert')
+    assert.equal(cached?.page?.messages[0].sender.display_name, 'Robert')
+  } finally { await restored.worker.deactivate() }
+})
+
+test('friend.updated sets a trimmed DM remark, keeps it through renames, and clears it back to the nickname', async () => {
+  const { emit, worker, host } = await profileWorker()
+  try {
+    emit('friend.updated', { friend: { ...friend, remark: '  Work  ' } })
+    assert.deepEqual(worker.posts.at(-1)?.payload, {
+      event: 'friend.updated', data: { friend: { ...friend, remark: '  Work  ', avatar_url: null } },
+    })
+    emit('user.updated', { user: { ...bob, display_name: 'Robert' } })
+    emit('message.new', { message: dmMessage(1, 'Rob') })
+    const cached = await worker.request('chat.getCachedBootstrap')
+    assert.deepEqual(cached?.conversations.map(r => r.title), ['Work', 'Group'])
+    assert.equal(cached?.conversations[0].members[1].display_name, 'Rob')
+    emit('friend.updated', { friend: { ...friend, display_name: 'Rob', remark: '  ' } })
+    assert.equal((await worker.request('chat.getCachedBootstrap'))?.conversations[0].title, 'Rob')
+  } finally { await worker.deactivate() }
+  assert.match(JSON.stringify(host.data().storage), /"title":"Rob"/)
+})
+
+test('message.new backfills DM and group names without overwriting an existing remark or using stale edits', async () => {
+  for (const remark of ['', 'Bob']) {
+    const { emit, worker, host } = await profileWorker(remark)
+    try {
+      emit('message.new', { message: historyRow(1, { sender: { ...bob, display_name: 'Robert' } }) })
+      emit('message.new', { message: dmMessage(1, 'Robert') })
+      emit('message.update', { message: dmMessage(1, 'Old') })
+      emit('message.new', { message: historyRow(2, {
+        conversation_id: 'dm', sender_id: me.id, sender: { ...profile, ...me },
+      }) })
+      const cached = await worker.request('chat.getCachedBootstrap')
+      assert.deepEqual(cached?.conversations.map(r => r.title), [remark || 'Robert', 'Group'])
+      assert.deepEqual(cached?.conversations.map(r => r.members[1].display_name), ['Robert', 'Robert'])
+    } finally { await worker.deactivate() }
+    assert.match(JSON.stringify(host.data().storage), /"display_name":"Robert"/)
+  }
 })
 
 async function primeCache() {

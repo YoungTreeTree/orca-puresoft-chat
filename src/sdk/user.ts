@@ -22,6 +22,7 @@ const unauthorized = () => new PuresoftError(401, 'UNAUTHORIZED', 'No active ses
 const eventFields = {
   connected: 'user_id', 'message.new': 'message', 'message.update': 'message', 'message.recall': 'message_id',
   'conversation.updated': 'conversation', typing: 'user_id', read_receipt: 'user_id', presence: 'user_id',
+  'user.updated': 'user', 'friend.updated': 'friend',
   'friend.request': 'request', 'friend.accepted': 'friend', 'friend.rejected': 'request',
   'friend.removed': 'user_id', error: 'code',
 } as const satisfies { [K in Exclude<keyof UserEvents, 'state'>]: keyof UserEvents[K] }

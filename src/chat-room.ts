@@ -4,6 +4,7 @@ import { attachment, forgetImages } from './chat-media.ts'
 import { attachmentName, bindMediaMode } from './chat-media-mode.ts'
 import { bindDisclosure, groupTurns, isNotice, receipt } from './chat-turns.ts'
 import { createComposer } from './chat-composer.ts'
+import { renameSender } from './chat-profiles.ts'
 
 const { plugin } = window.orca
 const history = get('#history')
@@ -356,6 +357,16 @@ export function createRoom(receive: (message: Message) => void, changed: () => v
     get active() { return room },
     get cursor() { return cursor },
     open, header, incoming, catchUp, receipts,
+    userUpdated({ user }: UserEvents['user.updated']) {
+      // Keep disclosure state, loaded media and scroll position intact.
+      for (const { message, node, turn } of rows.values()) {
+        if (!renameSender(message, user) || user.id === me) continue
+        const name = message.sender.display_name || message.sender.username
+        const sender = turn?.meta.querySelector('.sender')
+        if (sender) sender.textContent = name
+        if (message.status === 'recalled') node.textContent = name + '撤回了一条消息'
+      }
+    },
     refresh(next?: ConversationSummary) {
       if (!next) open()
       else { room = next; header(); receipts() }

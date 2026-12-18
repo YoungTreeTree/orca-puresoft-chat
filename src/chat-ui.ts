@@ -1,6 +1,8 @@
 import type { Bootstrap, ChatEvent, Contact, SignedIn } from './chat-protocol.ts'
 import type { ConversationSummary, Message, User } from './sdk/types.ts'
+import { attachComposerImeResync } from './chat-ime-resync.ts'
 import { createRoom, time } from './chat-room.ts'
+import { backfillMember, updateFriend, updateUser } from './chat-profiles.ts'
 import { createSidebar } from './chat-sidebar.ts'
 import { action, avatar, confirmAction, element, get, showSheet, toast } from './chat-view.ts'
 
@@ -21,6 +23,15 @@ let searchId = 0
 let syncId = 0
 let contactId = 0
 let disconnectedAt: { convId: string; cursor: number } | undefined
+
+const composer = get<HTMLTextAreaElement>('#input')
+attachComposerImeResync(composer)
+document.head.append(element('style', '', `
+  footer:has(> #input[data-ime-resyncing="1"]) {
+    border-color: color-mix(in srgb, var(--ring) 25%, var(--input));
+    box-shadow: 0 1px 5px color-mix(in srgb, var(--shade) 9%, transparent);
+  }
+`))
 
 window.orca.on('theme', theme => { document.documentElement.style.colorScheme = theme.colorScheme })
 
@@ -155,11 +166,16 @@ function preview(message: Message | null) {
     .replace(/```[^\n]*/g, '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ')
 }
 
-function receive(message: Message) {
+function receive(message: Message, isNew = false) {
   if (!session) return
   const conv = session.conversations.find(c => c.id === message.conversation_id)
   if (!conv) { void sync(); return }
   const fresh = message.seq > conv.last_seq
+  const renamed = isNew && backfillMember(session, conv, message)
+  if (renamed && !fresh) {
+    if (room.active === conv) room.header()
+    renderList()
+  }
   if (fresh || (message.seq === conv.last_seq && conv.last_message?.status !== 'recalled')) {
     conv.last_seq = message.seq
     conv.last_message = message
@@ -260,7 +276,7 @@ function renderContacts(data: SignedIn) {
   const people = allContacts()
   if (people.length) list.append(element('h3', '', '联系人 · ' + people.length))
   for (const user of people) {
-    const name = user.remark || user.display_name
+    const name = user.remark?.trim() || user.display_name
     const row = person(name, '@' + user.username, user.type === 'bot', user.online)
     const chat = action('', () => direct(user.user_id), 'contact grow')
     chat.append(...Array.from(row.children))
@@ -330,7 +346,7 @@ function group(conv?: ConversationSummary) {
       if (check.checked) selected.add(user.user_id)
       else selected.delete(user.user_id)
     }
-    label.append(person(user.remark || user.display_name, '@' + user.username, user.type === 'bot'), check)
+    label.append(person(user.remark?.trim() || user.display_name, '@' + user.username, user.type === 'bot'), check)
     members.append(label)
   }
   if (!members.children.length) members.append(element('p', 'hint', '没有可邀请的好友或 Bot'))
@@ -372,9 +388,25 @@ function pushed(frame: ChatEvent) {
     case 'connected':
       void sync(true)
       return
+    case 'user.updated': {
+      const { user } = frame.data
+      updateUser(session, session.conversations, user)
+      const bot = session.bots.find(b => b.user_id === user.id)
+      if (bot) bot.display_name = user.display_name
+      room.userUpdated(frame.data)
+      showStatus()
+      room.header()
+      renderList()
+      return
+    }
+    case 'friend.updated':
+      updateFriend(session, session.conversations, frame.data.friend)
+      room.header()
+      renderList()
+      return
     case 'message.new':
     case 'message.update':
-      receive(frame.data.message)
+      receive(frame.data.message, frame.event === 'message.new')
       return
     case 'message.recall': {
       const { conversation_id, message_id } = frame.data

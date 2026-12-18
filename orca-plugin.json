@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "puresoft-chat",
   "name": "Puresoft Chat",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "在 Orca 侧边栏收发 Puresoft 消息、图片和表情包，参与群聊。",
   "engines": { "orca": ">=1.4.291" },
   "execution": "trusted-worker",

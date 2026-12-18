@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { StorageApi } from 'orca'
-import type { ConversationSummary, Message, MessagePage, User } from './sdk/types.ts'
+import { backfillMember, renameSender, updateFriend, updateUser } from './chat-profiles.ts'
+import type { Contact } from './chat-protocol.ts'
+import type { ConversationSummary, Friend, Message, MessagePage, User, UserProfileUpdate } from './sdk/types.ts'
 import type { PuresoftUserClient } from './sdk/user.ts'
 
 type Store = Pick<StorageApi, 'get' | 'set' | 'delete'>
@@ -54,6 +56,7 @@ export class ChatCache {
   private closed = false
   private messages = new Map<string, Message[]>()
   me?: User
+  friends: Contact[] = []
   rooms: ConversationSummary[] = []
   selected = ''
 
@@ -104,15 +107,17 @@ export class ChatCache {
     this.closed = true
     clearTimeout(this.timer)
     this.messages.clear()
+    this.friends = []
     this.rooms = []
     this.me = undefined
     if (remove) this.writing = this.writing.then(() => this.storage.delete(this.key)).catch(() => {})
     return this.writing
   }
 
-  update(me: User, rooms: ConversationSummary[]) {
+  update(me: User, rooms: ConversationSummary[], friends: Contact[]) {
     this.me = me
     this.rooms = rooms
+    this.friends = friends
     const ids = new Set(rooms.map(r => r.id))
     for (const id of this.messages.keys()) if (!ids.has(id)) this.messages.delete(id)
     if (!ids.has(this.selected)) this.selected = ''
@@ -141,9 +146,23 @@ export class ChatCache {
     this.schedule()
   }
 
-  receive(m: Message) {
+  userUpdated(user: UserProfileUpdate) {
+    updateUser(this, this.rooms, user)
+    for (const rows of this.messages.values()) {
+      for (const message of rows) renameSender(message, user)
+    }
+    this.schedule()
+  }
+
+  friendUpdated(friend: Friend) {
+    updateFriend(this, this.rooms, friend)
+    this.schedule()
+  }
+
+  receive(m: Message, isNew = false) {
     const room = this.rooms.find(r => r.id === m.conversation_id)
     if (!room || !Number.isSafeInteger(m.seq)) return
+    if (isNew) backfillMember(this, room, m)
     this.remember(room.id, [m])
     if (m.seq > room.last_seq) {
       if (m.sender_id !== this.userId && m.seq > room.last_read_seq) room.unread_count++
