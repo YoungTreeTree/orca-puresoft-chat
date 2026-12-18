@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Puresoft 聊天</title>
+  <link rel="stylesheet" href="./chat.css">
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">
+    <defs>
+      <path id="bubble" d="M20 1C9 1 1 8 1 18Q1 25 7 30L5 36Q4.5 38.5 7 37.5L15 34Q17 34.5 20 34.5C31 34.5 39 28 39 18S31 1 20 1Z"/>
+      <symbol id="mark" viewBox="0 0 48 48">
+        <use href="#bubble" transform="translate(48 9) scale(-1 1)" opacity=".35"/>
+        <use href="#bubble"/>
+        <circle cx="14" cy="15" r="1.9" fill="currentColor"/><circle cx="26" cy="15" r="1.9" fill="currentColor"/>
+        <path d="M14.5 21Q20 27 25.5 21" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+      </symbol>
+    </defs>
+  </svg>
+  <div id="notice" role="status" hidden></div>
+  <section class="center" id="starting">
+    <p id="loadText">正在读取会话…</p><button id="retry" class="soft" hidden>重新加载</button>
+  </section>
+  <section id="welcome" class="center" hidden>
+    <form id="login">
+      <svg class="logo" aria-hidden="true"><use href="#mark"/></svg>
+      <h1>Puresoft Chat</h1>
+      <input id="key" type="password" placeholder="输入 Personal Key（psc_...）" aria-label="Personal Key" aria-describedby="keyHelp" maxlength="512"
+        autocomplete="off" spellcheck="false" required>
+      <div id="keyHelp">在 Puresoft Chat 客户端的「设置 → 账号安全」生成 Personal Key</div>
+      <button class="primary" id="loginButton" type="submit">登录</button>
+    </form>
+  </section>
+  <main hidden>
+    <aside id="sidebar">
+      <header class="account">
+        <svg aria-hidden="true"><use href="#mark"/></svg>
+        <div class="grow"><strong id="accountName"></strong><small id="state"></small></div>
+        <button data-icon="group" id="newGroup" title="新建群聊"></button>
+        <button data-icon="logout" id="logout" title="退出登录"></button>
+        <button data-icon="collapse" id="collapseList" title="收起会话列表" aria-controls="sidebar" aria-expanded="true"></button>
+      </header>
+      <nav aria-label="聊天导航">
+        <button id="messagesTab" aria-pressed="true">消息<span></span></button>
+        <button id="contactsTab" aria-pressed="false">通讯录<span></span></button>
+      </nav>
+      <form id="search" hidden>
+        <input id="query" type="search" maxlength="64" placeholder="搜索用户名或昵称" aria-label="搜索用户">
+        <button data-icon="search" title="搜索"></button>
+      </form>
+      <div id="list" class="scroll"></div>
+    </aside>
+    <section class="center" id="emptyRoom">
+      <svg aria-hidden="true"><use href="#mark"/></svg><p>选择会话，开始聊天</p>
+      <button data-icon="expand" class="expandList soft" title="展开会话列表" aria-controls="sidebar" aria-expanded="false">
+        <span>展开会话列表</span>
+      </button>
+    </section>
+    <section id="room" hidden>
+      <header class="roomHead">
+        <button data-icon="back" id="back" title="返回列表"></button>
+        <button data-icon="expand" class="expandList" title="展开会话列表" aria-controls="sidebar" aria-expanded="false"></button>
+        <div class="grow"><strong id="roomTitle"></strong><small id="roomInfo"></small></div>
+        <button data-icon="group" id="add" title="邀请成员"></button>
+      </header>
+      <div class="scroll" id="history" tabindex="0" aria-label="聊天记录">
+        <button id="older" hidden>查看更早消息</button>
+        <div id="flow"></div>
+      </div>
+      <footer>
+        <div id="mentions" role="listbox" hidden></div>
+        <section id="expressions" role="dialog" aria-label="表情与表情包" hidden>
+          <div class="expressionTabs" role="tablist" aria-label="表情分类">
+            <button id="emojiTab" role="tab" aria-selected="true" aria-controls="emojiGrid">常用 Emoji</button>
+            <button id="stickerTab" role="tab" aria-selected="false" aria-controls="myStickers" tabindex="-1">我的表情包</button>
+          </div>
+          <div class="scroll" id="emojiGrid" role="tabpanel" aria-labelledby="emojiTab"></div>
+          <div id="myStickers" role="tabpanel" aria-labelledby="stickerTab" hidden>
+            <div class="stickerActions">
+              <input id="stickerPicker" type="file" accept="image/png,image/gif,image/webp,image/jpeg" multiple hidden>
+              <button id="stickerAdd" class="soft">+ 添加</button>
+              <button id="stickerPaste" class="quiet">粘贴</button>
+              <span id="stickerProgress" class="grow" role="status"></span>
+              <button id="stickerManage" class="quiet" aria-pressed="false">管理</button>
+            </div>
+            <div id="stickerGrid" class="scroll"></div>
+          </div>
+        </section>
+        <button id="latest" hidden>新消息 ↓</button>
+        <div id="quote" hidden><span></span><button data-icon="close" title="取消回复"></button></div>
+        <div id="attachments" role="group" aria-label="待发送图片" hidden></div>
+        <textarea id="input" rows="1" maxlength="32768" placeholder="发送消息…" aria-label="消息输入框"></textarea>
+        <div class="tools">
+          <input id="picker" type="file" accept="image/*,.heic,.tif,.tiff,.bmp" hidden multiple>
+          <button data-icon="image" id="picture" title="添加图片"></button>
+          <button data-icon="smile" id="express" title="表情与表情包" aria-haspopup="dialog" aria-controls="expressions" aria-expanded="false"></button>
+          <button data-icon="branch" id="workspace" title="插入当前工作区和分支"></button>
+          <button data-icon="at" id="mention" title="提及成员"></button>
+          <span class="grow" id="uploadStatus" role="status"></span>
+          <button data-icon="send" id="send" class="primary" title="发送（Enter），Shift + Enter 换行"></button>
+        </div>
+      </footer>
+      <div id="drop" hidden>松开添加图片</div>
+    </section>
+  </main>
+  <dialog id="sheet" aria-labelledby="sheetTitle">
+    <header><strong id="sheetTitle" class="grow"></strong><button data-icon="close" title="关闭"></button></header>
+    <div id="sheetContent"></div>
+  </dialog>
+  <dialog id="preview" aria-label="图片预览"><img alt="图片预览"><button data-icon="close" title="关闭预览"></button></dialog>
+  <script type="module" src="./chat-ui.ts"></script>
+</body>
+</html>

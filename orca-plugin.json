@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 2,
+  "id": "puresoft-chat",
+  "name": "Puresoft Chat",
+  "version": "1.2.0",
+  "description": "在 Orca 侧边栏收发 Puresoft 消息、图片和表情包，参与群聊。",
+  "engines": { "orca": ">=1.4.291" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "secrets:own" },
+    { "kind": "settings:own" },
+    { "kind": "workspace:read" }
+  ],
+  "contributes": {
+    "settings": [
+      {
+        "key": "serverUrl", "title": "Puresoft 服务器", "type": "string",
+        "default": "https://kr.puresoft.dpdns.org/chat", "maxLength": 512,
+        "description": "仅填写可信服务器的完整地址，保留部署子路径。登录凭证会发往此服务器。"
+      }
+    ],
+    "panels": [
+      {
+        "id": "chat", "title": "Puresoft 聊天", "ui": "html", "entry": "src/chat.html", "whenHidden": "keep",
+        "icon": { "path": "M21 11a9 9 0 0 1-12 8.5L3 21l1.6-4.9A9 9 0 1 1 21 11ZM8 12q4 5 8 0M9 9h.01M15 9h.01" }
+      }
+    ]
+  }
+}
